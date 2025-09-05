@@ -1,0 +1,53 @@
+from rest_framework import serializers
+from .models import Users, Transaction, Budget
+from django.contrib.auth.models import User
+
+
+class TransactionSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Transaction
+        fields = ['id', 'username', 'deposit_amount', 'withdrawal_amount', 'transfer_amount', 'account_balance', 'created_at']
+        read_only_fields = ['username', 'account_balance', 'created_at']
+
+
+
+class UsersSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source="user.username", read_only=True)
+    email = serializers.EmailField(source="user.email", read_only=True)
+    transaction_history = serializers.SerializerMethodField()  
+
+    class Meta:
+        model = Users
+        fields = (
+            'id', 'username', 'email', 'account_balance', 
+            'personal_info', 'transaction_history'
+        )
+
+    def get_transaction_history(self, obj):
+        transactions = obj.transactions.all().order_by('created_at')
+        return TransactionSerializer(transactions, many=True).data
+
+
+
+class RegisterSerializer(serializers.ModelSerializer):
+    """ For registering new users with password """
+    class Meta:
+        model = User
+        fields = ('username', 'email', 'password')
+        extra_kwargs = {"password": {"write_only": True}}
+
+    def create(self, validated_data):
+        user = User.objects.create_user(
+            username=validated_data["username"],
+            email=validated_data["email"],
+            password=validated_data["password"],
+        )
+        Users.objects.create(user=user)  # Create finance profile
+        return user
+    
+
+class BudgetSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Budget
+        fields = ['id', 'user', 'month', 'goal_amount', 'spent_amount']
+        read

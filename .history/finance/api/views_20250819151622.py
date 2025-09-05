@@ -1,0 +1,211 @@
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated, AllowAny
+from rest_framework.response import Response
+from rest_framework import status
+from .models import Users, Transaction
+from .serializers import UsersSerializer, TransactionSerializer, RegisterSerializer
+import csv
+import os
+from django.http import HttpResponse
+
+
+@api_view(['POST'])
+@permission_classes([AllowAny])  # Anyone can register
+def register_user(request):
+    serializer = RegisterSerializer(data=request.data)
+    if serializer.is_valid():
+        serializer.save()
+        return Response({"message": "User created successfully"}, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+#User API Views
+@api_view(['GET'])
+def get_user(request):
+    users = Users.objects.all()
+    serializer = UsersSerializer(users, many=True)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+    
+
+# @api_view(['POST'])
+# def create_user(request):
+#     serializer = UsersSerializer(data=request.data)
+#     if serializer.is_valid():
+#         serializer.save()
+#         return Response(serializer.data, status=status.HTTP_201_CREATED)
+#     return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])  
+def user_detail(request, user_id):
+    try:
+        user_profile = Users.objects.get(id=user_id)
+    except Users.DoesNotExist:
+        return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    serializer = UsersSerializer(user_profile)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+
+# @api_view(['GET', 'PUT', 'DELETE'])
+# def user_detail(request, user_id):
+#     try:
+#         user = Users.objects.get(id=user_id)
+#     except Users.DoesNotExist:
+#         return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+
+#     if request.method == 'GET':
+#         serializer = UsersSerializer(user)
+#         return Response(serializer.data, status=status.HTTP_200_OK)
+
+#     elif request.method == 'PUT':
+#         serializer = UsersSerializer(user, data=request.data)
+#         if serializer.is_valid():
+#             serializer.save()
+#             return Response(serializer.data, status=status.HTTP_200_OK)
+#         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+#     elif request.method == 'DELETE':
+#         user.delete()
+#         return Response(status=status.HTTP_204_NO_CONTENT)  
+    
+
+# Transaction API Views
+@api_view(['GET'])
+def get_transactions(request):
+    transactions = Transaction.objects.all()
+    serializer = TransactionSerializer(transactions, many=True)
+    return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+def create_transaction(request, user_id):
+    try:
+        user = Users.objects.get(id=user_id)
+    except Users.DoesNotExist:
+        return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    serializer = TransactionSerializer(data=request.data)
+    if serializer.is_valid():
+        transaction = serializer.save(username=user)
+        
+        if transaction.deposit_amount > 0:
+            user.account_balance += transaction.deposit_amount
+        
+
+        if transaction.withdrawal_amount > 0:
+            if user.account_balance < transaction.withdrawal_amount:
+                transaction.delete()
+                return Response({"error": "Insufficient balance"}, status=status.HTTP_400_BAD_REQUEST)
+            user.account_balance -= transaction.withdrawal_amount
+
+        if transaction.transfer_amount > 0:
+            if user.account_balance < transaction.transfer_amount:
+                transaction.delete()
+                return Response({"error": "Insufficient balance"}, status=status.HTTP_400_BAD_REQUEST)
+            user.account_balance -= transaction.transfer_amount
+        
+        user.save()
+
+        transaction.account_balance = user.account_balance
+        transaction.save()
+
+        updated_serializer = TransactionSerializer(transaction)
+
+        return Response(serializer.data, status=status.HTTP_201_CREATED)
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+
+@api_view(['PUT'])
+def update_transaction(request, user_id, transaction_id):
+    try:
+        user = Users.objects.get(id=user_id)
+        transaction = user.transactions.get(id=transaction_id)
+    except Users.DoesNotExist:
+        return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+    except Transaction.DoesNotExist:
+        return Response({"error": "Transaction not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    serializer = TransactionSerializer(transaction, data=request.data)
+    if serializer.is_valid():
+        # Remove old transaction effect
+        user.account_balance -= transaction.deposit_amount
+        user.account_balance += transaction.withdrawal_amount
+        user.account_balance += transaction.transfer_amount
+
+        updated_transaction = serializer.save()
+
+        # Apply new transaction effect
+        if updated_transaction.deposit_amount > 0:
+            user.account_balance += updated_transaction.deposit_amount
+
+        if updated_transaction.withdrawal_amount > 0:
+            if user.account_balance < updated_transaction.withdrawal_amount:
+                return Response({"error": "Insufficient balance"}, status=status.HTTP_400_BAD_REQUEST)
+            user.account_balance -= updated_transaction.withdrawal_amount
+
+        if updated_transaction.transfer_amount > 0:
+            if user.account_balance < updated_transaction.transfer_amount:
+                return Response({"error": "Insufficient balance"}, status=status.HTTP_400_BAD_REQUEST)
+            user.account_balance -= updated_transaction.transfer_amount
+
+        user.save()
+
+        updated_transaction.account_balance = user.account_balance
+        updated_transaction.save()
+
+        return Response(TransactionSerializer(updated_transaction).data, status=status.HTTP_200_OK)
+
+    return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+@api_view(['DELETE'])
+def delete_transaction(request, user_id, transaction_id):
+    try:
+        user = Users.objects.get(id=user_id)
+        transaction = user.transactions.get(id=transaction_id)
+    except Users.DoesNotExist:
+        return Response({"error": "User not found"}, status=status.HTTP_404_NOT_FOUND)
+    except Transaction.DoesNotExist:
+        return Response({"error": "Transaction not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    # Adjust the user's account balance
+    user.account_balance -= transaction.deposit_amount
+    user.account_balance += transaction.withdrawal_amount
+    user.account_balance += transaction.transfer_amount
+    user.save()
+
+    transaction.delete()
+    return Response(status=status.HTTP_204_NO_CONTENT)
+    
+
+
+
+
+def save_transactions_to_csv():
+    folder_path = r"D:\Finance management system"  # Folder to save
+    file_path = os.path.join(folder_path, "Transactions.csv")
+    os.makedirs(folder_path, exist_ok=True)
+
+    with open(file_path, mode='w', newline='') as file:
+        writer = csv.writer(file)
+        writer.writerow(['Transaction ID', 'User', 'Deposit', 'Withdrawal', 'Transfer', 'Balance', 'Created At'])
+        transactions = Transaction.objects.all().order_by('created_at')
+        for tx in transactions:
+            writer.writerow([
+                tx.id,
+                tx.username.username,
+                tx.deposit_amount,
+                tx.withdrawal_amount,
+                tx.transfer_amount,
+                tx.account_balance,
+                tx.created_at,
+            ])
+    return file_path
+
+# Optional view to trigger from browser
+def export_csv_view(request):
+    file_path = save_transactions_to_csv()
+    return HttpResponse(f"Transactions saved successfully at: {file_path}")
+

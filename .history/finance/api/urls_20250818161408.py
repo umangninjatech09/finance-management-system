@@ -1,0 +1,13 @@
+from django .urls import path
+from .views import get_user, create_user, user_detail, get_transactions, create_transaction, update_transaction
+
+urlpatterns = [
+    path('', get_user, name='get_user'),
+    path('create/', create_user, name='create_user'),
+    path('<int:user_id>/', user_detail, name='user_detail'),
+    path('transactions/', get_transactions, name='get_transactions'),
+    path('<int:user_id>/transactions/create/', create_transaction, name='create_transaction'),
+    path('<int:user_id>/transactions/<int:transaction_id>/',update_transaction , name='transaction_detail'),
+]
+
+

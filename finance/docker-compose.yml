@@ -1,0 +1,43 @@
+services:
+  redis:
+    image: redis:7
+
+  web:
+    build: .
+    command: gunicorn finance.wsgi:application --bind 0.0.0.0:8000
+    volumes:
+      - .:/app
+      - ./db.sqlite3:/app/db.sqlite3   # Mount old SQLite DB
+    ports:
+      - "8000:8000"
+    depends_on:
+      - redis
+
+  celery_worker:
+    build: .
+    command: celery -A finance worker -l info
+    volumes:
+      - .:/app
+      - ./db.sqlite3:/app/db.sqlite3   # Mount same DB
+    depends_on:
+      - redis
+
+  celery_beat:
+    build: .
+    command: celery -A finance beat -l info
+    volumes:
+      - .:/app
+      - ./db.sqlite3:/app/db.sqlite3   # Mount same DB
+    depends_on:
+      - redis
+
+  nginx:
+    image: nginx:1.25
+    ports:
+      - "80:80"
+    depends_on:
+      - web
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+
+volumes: {}
